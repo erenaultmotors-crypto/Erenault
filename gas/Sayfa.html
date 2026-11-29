@@ -832,6 +832,12 @@ async function pull(force){if(!CUR||syncing||syncTimer||pulling)return;pulling=t
 function resetData(){STOCK={};CL.forEach(n=>S[n]=[]);base={sales:{},msgs:{},pings:{},users:{},cat:null,pinned:null,c:{}};since=0;S.sales=[];S.msgs=[];S.pings=[];S.pinned=null;PINPUSHED={}}
 function logoutHard(msg){try{localStorage.removeItem('eo-auth')}catch(e){}const us=S.users.map(u=>({id:u.id,name:u.name,role:u.role}));AUTHU=null;AUTHP='';resetData();S.users=us;setUser(null);msgConv=null;loginSel=null;render();if(msg)toast(msg)}
 let loginBusy=false;
+// Telefonda galeriden çoklu seçim: Android'in fotoğraf seçicisi (dokunarak çoklu seçim)
+function nativePickOk(){const CP=window.Capacitor&&window.Capacitor.Plugins;return !!(CP&&CP.FilePicker&&CP.Filesystem&&window.Capacitor.isNativePlatform&&window.Capacitor.isNativePlatform())}
+async function nativePick(){const CP=window.Capacitor.Plugins;let r;try{r=await CP.FilePicker.pickMedia({limit:0,readData:false})}catch(e){if(!/cancel/i.test(String(e&&e.message||e)))toast('Galeri açılamadı: '+(e&&e.message||e));return}
+  const L=(r&&r.files||[]).map(f=>({name:f.name||'dosya',size:f.size,type:f.mimeType,__lazy:async()=>{const d=await CP.Filesystem.readFile({path:f.path});const b=await (await fetch('data:'+(f.mimeType||'application/octet-stream')+';base64,'+d.data)).blob();return new File([b],f.name||'dosya',{type:f.mimeType||b.type})}}));
+  if(L.length)fkAddFiles(L)}
+document.addEventListener('click',ev=>{const lb=ev.target.closest&&ev.target.closest('label.cbtn');if(!lb||!lb.querySelector('#fk-file')||!nativePickOk())return;ev.preventDefault();ev.stopPropagation();nativePick()},true);
 let __backInit=false;
 // Telefonun geri tuşu: önce uygulamanın içinde bir adım geri gider, Ana menüdeyse uygulamayı arka plana alır
 function backHook(){const CP=window.Capacitor&&window.Capacitor.Plugins,App=CP&&CP.App;if(!App||__backInit)return;__backInit=true;
@@ -1831,8 +1837,14 @@ function fkFormHtml(){const f=fkForm.id?(S.folders||[]).find(x=>x.id===fkForm.id
   <label class="f"><span>Uygulamadaki motora bağla (isteğe bağlı)</span><select id="fk-eng"><option value="">— Bağlama —</option>${S.engines.map(e=>`<option value="${e.id}" ${f.eid===e.id?'selected':''}>${esc(e.name)}</option>`).join('')}</select><small class="muted">Bağlarsanız buradaki fotoğrafları tek dokunuşla o motorun web sayfasına ekleyebilirsiniz.</small></label></div>
   <div class="row"><button class="btn pri" data-act="fksave">Kaydet</button><button class="btn" data-act="fkcancel">Vazgeç</button></div></div>`}
 function fkWebPickHtml(it){return `<div class="fkwpick"><b>Sitede nereye eklensin?</b>${webTargets(it).map(t=>`<button class="mjob" data-act="fkwebto" data-id="${it.id}" data-k="${t.k}"><b>${esc(t.l)}</b></button>`).join('')}<button class="btn sm" data-act="fkwebpickx">Vazgeç</button></div>`}
-async function fkAddFiles(files){const L=[...files];if(!L.length)return;fkBusy=L.length+' dosya hazırlanıyor…';paintBusy();
-  for(const f of L){try{fkPend.push(await addMedia(f))}catch(e){toast(e.message)}}fkBusy='';fkText=(document.getElementById('fk-text')||{}).value||fkText;render()}
+async function fkAddFiles(files){const L=[...files];if(!L.length)return;const n=L.length,out=new Array(n);let done=0,bad=0,next=0;
+  fkText=(document.getElementById('fk-text')||{}).value||fkText;
+  const tick=()=>{fkBusy=n>1?`${done} / ${n} dosya yüklendi…`:'Dosya yükleniyor…';paintBusy()};tick();
+  // 3 dosya aynı anda yüklenir; sıra korunur. f.__lazy: telefonun galerisinden gelen ve sırası gelince okunan dosya
+  const work=async()=>{while(next<n){const i=next++;try{const f=L[i].__lazy?await L[i].__lazy():L[i];out[i]=await addMedia(f)}catch(e){bad++;toast((L[i].name||'Dosya')+': '+e.message)}done++;tick()}};
+  await Promise.all([work(),work(),work()]);
+  out.forEach(x=>{if(x)fkPend.push(x)});fkBusy='';render();
+  if(n>1)toast(`${n-bad} dosya hazır${bad?`, ${bad} dosya yüklenemedi`:''}. Göndermek için ➤ tuşuna basın`)}
 function fkSend(){const f=(S.folders||[]).find(x=>x.id===fkOpen);if(!f)return;const t=new Date().toISOString(),txt=((document.getElementById('fk-text')||{}).value||'').trim();
   if(!fkPend.length&&!txt){toast('Önce fotoğraf, video veya not ekleyin');return}
   S.fitems=S.fitems||[];fkPend.forEach((p,k)=>S.fitems.push({id:rid().slice(0,14),fid:f.id,t:new Date(Date.now()+k).toISOString(),by:CUR.id,kind:p.kind,ref:p.ref,mime:p.mime,size:p.size,name:p.name}));
